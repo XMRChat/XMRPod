@@ -16,8 +16,8 @@ public class LiveNotificationWorker extends Worker {
     @Override
     public Result doWork() {
         LiveNotifications notifications = LiveNotifications.get(getApplicationContext());
+        String mode = getInputData().getString("mode");
         try {
-            String mode = getInputData().getString("mode");
             if ("message".equals(mode)) {
                 if (notifications.accepts(getInputData().getString("instance"))) {
                     notifications.receive(getInputData().getString("payload"), getInputData().getString("instance"));
@@ -36,7 +36,9 @@ public class LiveNotificationWorker extends Worker {
             notifications.updateSchedule();
             return Result.success();
         } catch (IOException | JSONException e) {
-            notifications.unavailable();
+            if (!"poll".equals(mode) && !"message".equals(mode)) {
+                notifications.unavailable();
+            }
             return getRunAttemptCount() < 4 ? Result.retry() : Result.failure();
         }
     }

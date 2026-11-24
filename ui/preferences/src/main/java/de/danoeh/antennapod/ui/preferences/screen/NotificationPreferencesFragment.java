@@ -227,7 +227,7 @@ public class NotificationPreferencesFragment extends AnimatedPreferenceFragment
             case "no_provider", "unavailable" -> R.string.live_push_status_fallback;
             default -> R.string.live_push_status_off;
         };
-        String summary = tested > 0 ? getString(R.string.live_push_status_tested,
+        String summary = notifications.isPushReady() && tested > 0 ? getString(R.string.live_push_status_tested,
                 DateFormat.getDateTimeInstance().format(new Date(tested))) : getString(message);
         NotificationManagerCompat manager = NotificationManagerCompat.from(requireContext());
         NotificationChannelCompat channel = manager.getNotificationChannelCompat(

@@ -609,8 +609,7 @@ public class MainActivity extends CastEnabledActivity implements NavigationToolb
 
     private void showLiveNotificationReminder() {
         LiveNotifications notifications = LiveNotifications.get(this);
-        if (liveReminderShown || notifications.getPreferences().getBoolean("reminder_dismissed", false)
-                || notifications.getPreferences().getLong("tested_at", 0) > 0) {
+        if (liveReminderShown || !notifications.shouldShowSetupReminder()) {
             return;
         }
         liveReminderShown = true;
