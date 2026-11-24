@@ -430,8 +430,7 @@ public class FeedItemlistFragment extends Fragment implements AdapterView.OnItem
                 Log.e(TAG, "Unable to save live notification preference", e);
             }
         }).start();
-        if (enable && (!notifications.isEnabled()
-                || notifications.getPreferences().getLong("tested_at", 0) == 0)) {
+        if (enable && notifications.needsSetup()) {
             startActivity(new Intent(requireContext(), PreferenceActivity.class)
                     .putExtra(PreferenceActivity.OPEN_NOTIFICATION_SETTINGS, true)
                     .putExtra(NotificationPreferencesFragment.EXTRA_START_PUSH_SETUP, true));

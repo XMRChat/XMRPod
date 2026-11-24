@@ -97,15 +97,52 @@ public final class LiveNotifications {
         return preferences.getBoolean("enabled", false);
     }
 
+    public boolean shouldShowSetupReminder() {
+        return !preferences.getBoolean("reminder_dismissed", false)
+                && !isEnabled()
+                && !preferences.getBoolean("verified", false)
+                && preferences.getLong("tested_at", 0) == 0;
+    }
+
+    public boolean needsSetup() {
+        if (!isEnabled()) {
+            return true;
+        }
+        String provider = getProvider();
+        if (provider.isEmpty() || !getProviders().contains(provider)) {
+            return true;
+        }
+        String status = preferences.getString("status", "off");
+        if ("action_required".equals(status)) {
+            return true;
+        }
+        return !preferences.contains("endpoint") && !"registering".equals(status);
+    }
+
+    public boolean isPushReady() {
+        return isEnabled()
+                && "registered".equals(preferences.getString("status", "off"))
+                && preferences.getBoolean("verified", preferences.getLong("tested_at", 0) > 0);
+    }
+
     public void setEnabled(boolean enabled) {
-        preferences.edit().putBoolean("enabled", enabled).putLong("tested_at", 0)
-                .putString("status", enabled ? "registering" : "off").apply();
         if (!enabled) {
             String registration = preferences.getString("instance", "");
-            preferences.edit().remove("instance").putString("status", "off").apply();
+            preferences.edit().putBoolean("enabled", false).putBoolean("verified", false)
+                    .putLong("tested_at", 0).putBoolean("reminder_dismissed", true)
+                    .remove("instance").remove("endpoint").putString("status", "off").apply();
             if (!registration.isEmpty()) {
                 UnifiedPush.unregister(context, registration);
             }
+        } else if (isEnabled() && getProviders().contains(getProvider())
+                && !preferences.getString("instance", "").isEmpty()
+                && preferences.contains("endpoint")) {
+            if (!"registered".equals(preferences.getString("status", ""))) {
+                preferences.edit().putString("status", "registering").apply();
+            }
+        } else {
+            preferences.edit().putBoolean("enabled", true)
+                    .putString("status", "registering").apply();
         }
         enqueue("sync", null);
     }
@@ -122,6 +159,7 @@ public final class LiveNotifications {
         String oldInstance = preferences.getString("instance", "");
         preferences.edit().putString("instance", UUID.randomUUID().toString())
                 .putString("provider", provider).putBoolean("enabled", true)
+                .putBoolean("verified", false)
                 .putString("status", "registering").remove("endpoint")
                 .putBoolean("automatic_test_queued", false)
                 .putLong("tested_at", 0).putLong("test_requested_at", 0).apply();
@@ -164,10 +202,15 @@ public final class LiveNotifications {
             unavailable();
             return;
         }
-        if (!endpoint.getUrl().equals(preferences.getString("endpoint", ""))
+        String previousEndpoint = preferences.getString("endpoint", "");
+        if (!endpoint.getUrl().equals(previousEndpoint)
                 || !endpoint.getPubKeySet().getPubKey().equals(preferences.getString("p256dh", ""))
                 || !endpoint.getPubKeySet().getAuth().equals(preferences.getString("auth", ""))) {
-            preferences.edit().putLong("tested_at", 0).putBoolean("automatic_test_queued", false).apply();
+            SharedPreferences.Editor editor = preferences.edit().putBoolean("verified", false);
+            if (previousEndpoint.isEmpty()) {
+                editor.putLong("tested_at", 0).putBoolean("automatic_test_queued", false);
+            }
+            editor.apply();
         }
         preferences.edit().putString("endpoint", endpoint.getUrl())
                 .putString("p256dh", endpoint.getPubKeySet().getPubKey())
@@ -176,12 +219,16 @@ public final class LiveNotifications {
     }
 
     public void lostRegistration() {
-        preferences.edit().remove("endpoint").putLong("tested_at", 0).putString("status", "unavailable").apply();
+        preferences.edit().remove("endpoint").putBoolean("verified", false)
+                .putString("status", "unavailable").apply();
         enqueue("sync", null);
     }
 
     public void unavailable() {
-        preferences.edit().putLong("tested_at", 0).putString("status", "unavailable").apply();
+        if (!isEnabled()) {
+            return;
+        }
+        preferences.edit().putString("status", "unavailable").apply();
         enqueue("schedule", null);
     }
 
@@ -231,7 +278,7 @@ public final class LiveNotifications {
         } else {
             work.cancelUniqueWork("xmrpod-live-renewal");
         }
-        if (hasBells && (!isEnabled() || preferences.getLong("tested_at", 0) == 0)) {
+        if (hasBells && !isPushReady()) {
             work.enqueueUniquePeriodicWork(POLL_WORK, ExistingPeriodicWorkPolicy.KEEP,
                     new PeriodicWorkRequest.Builder(LiveNotificationWorker.class, 1, TimeUnit.HOURS)
                             .setInputData(new Data.Builder().putString("mode", "poll").build())
@@ -251,7 +298,7 @@ public final class LiveNotifications {
         }
         String provider = getProvider();
         if (!getProviders().contains(provider)) {
-            preferences.edit().putString("status", "no_provider").putLong("tested_at", 0).apply();
+            preferences.edit().putString("status", "no_provider").putBoolean("verified", false).apply();
             return;
         }
         String registration = preferences.getString("instance", "");
@@ -265,11 +312,9 @@ public final class LiveNotifications {
                     .put("p256dh", preferences.getString("p256dh", ""))
                     .put("auth", preferences.getString("auth", ""));
             JSONObject registered = api("PUT", subscriptionPath(), body);
-            if (!registered.optBoolean("verified")) {
-                preferences.edit().putLong("tested_at", 0).apply();
-            }
             if (accepts(registration)) {
-                preferences.edit().putString("status", "registered").apply();
+                preferences.edit().putBoolean("verified", registered.optBoolean("verified"))
+                        .putString("status", "registered").apply();
             }
         } else {
             String vapid = api("GET", "/key", null).getString("publicKey");
@@ -283,7 +328,7 @@ public final class LiveNotifications {
 
     public void sendTest() throws IOException, JSONException {
         if (isEnabled() && preferences.contains("endpoint")) {
-            preferences.edit().putString("status", "testing").putLong("tested_at", 0)
+            preferences.edit().putString("status", "testing")
                     .putLong("test_requested_at", System.currentTimeMillis()).apply();
             api("POST", subscriptionPath() + "/test", new JSONObject());
             WorkManager.getInstance(context).enqueueUniqueWork("xmrpod-live-test-timeout", ExistingWorkPolicy.REPLACE,
@@ -293,15 +338,19 @@ public final class LiveNotifications {
     }
 
     public void checkTestTimeout() {
+        long requested = preferences.getLong("test_requested_at", 0);
         if (isEnabled() && "testing".equals(preferences.getString("status", ""))
-                && System.currentTimeMillis() - preferences.getLong("test_requested_at", 0) >= 2 * 60_000
-                && preferences.getLong("tested_at", 0) == 0) {
+                && System.currentTimeMillis() - requested >= 2 * 60_000
+                && preferences.getLong("tested_at", 0) < requested) {
             unavailable();
         }
     }
 
     public void actionRequired() {
-        preferences.edit().putLong("tested_at", 0).putString("status", "action_required").apply();
+        if (!isEnabled()) {
+            return;
+        }
+        preferences.edit().putString("status", "action_required").apply();
         enqueue("schedule", null);
     }
 
@@ -323,9 +372,11 @@ public final class LiveNotifications {
                     context.getString(R.string.live_push_test_body), new MainActivityStarter(context).getIntent(),
                     false)) {
                 preferences.edit().putLong("tested_at", System.currentTimeMillis())
+                        .putBoolean("verified", true)
+                        .putBoolean("reminder_dismissed", true)
                         .putString("status", "registered").apply();
             } else if ("verify".equals(type)) {
-                preferences.edit().putString("status", "registered").apply();
+                preferences.edit().putBoolean("verified", true).putString("status", "registered").apply();
                 if (preferences.getLong("tested_at", 0) == 0
                         && !preferences.getBoolean("automatic_test_queued", false)) {
                     preferences.edit().putBoolean("automatic_test_queued", true).apply();
