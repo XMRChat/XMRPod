@@ -1,0 +1,5 @@
+- Opt in to live stream notifications for individual podcasts through UnifiedPush.
+- Set up a push service, check delivery status, and send test notifications in Settings → Notifications.
+
+- Label podcast notification choices as Sound + Vibrate, Vibrate, and None.
+- Build only the free configuration, with no Play/Free variants or labels in APK names.

@@ -4,6 +4,13 @@ All notable changes to XMRPod are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-20
+
+### Added
+
+- Opt in to live stream notifications for individual podcasts through UnifiedPush.
+- Set up a push service, check delivery status, and send test notifications in Settings → Notifications.
+
 ### Changed
 
 - Label podcast notification choices as Sound + Vibrate, Vibrate, and None.

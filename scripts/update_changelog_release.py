@@ -46,7 +46,7 @@ def find_version_section(lines, version):
 def latest_version(lines):
     for line in lines:
         match = HEADING_RE.match(line)
-        if match:
+        if match and match.group("version") != "Unreleased":
             return match.group("version")
     raise ValueError("CHANGELOG.md does not contain any version sections")
 
